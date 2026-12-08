@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>Игра</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{--bg:var(--tg-theme-bg-color,#fff);--tx:var(--tg-theme-text-color,#111);--hint:var(--tg-theme-hint-color,#888);--card:var(--tg-theme-secondary-bg-color,#f1f1f4);--ac:#7c5cff}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -45,6 +44,24 @@ button.s{background:var(--card);color:var(--tx)}
   <a id="ref" hidden target="_blank" rel="noopener">Хочу такую же игру</a>
 </div>
 <script>
+// Telegram SDK грузим без блокировки: если telegram.org не отвечает, приложение всё равно откроется.
+function tgRawReady() {
+  try { window.parent.postMessage(JSON.stringify({ eventType: 'web_app_ready', eventData: {} }), '*'); } catch (e) {}
+  try { if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent('web_app_ready', '{}'); } catch (e) {}
+  try { if (window.external && window.external.notify) window.external.notify(JSON.stringify({ eventType: 'web_app_ready', eventData: {} })); } catch (e) {}
+}
+tgRawReady();
+function loadTelegramSDK() {
+  return new Promise((res) => {
+    const s = document.createElement('script');
+    s.src = 'https://telegram.org/js/telegram-web-app.js';
+    s.onload = () => res(true); s.onerror = () => res(false);
+    document.head.appendChild(s);
+    setTimeout(() => res(false), 4000);
+  });
+}
+(async () => {
+await loadTelegramSDK();
 // ===== НАСТРОЙКИ: всё, что ученик меняет, приходит из ссылки =====
 // ?name=Светлячок&color=7c5cff&hero=🐝&food=🌼&speed=2&ref=https://t.me/...
 var q=new URLSearchParams(location.search);
@@ -117,6 +134,7 @@ $('share').onclick=function(){var t='Мой рекорд в игре «'+CONFIG.
   if(tg)tg.openTelegramLink('https://t.me/share/url?url='+encodeURIComponent(u)+'&text='+encodeURIComponent(t));else if(navigator.share)navigator.share({text:t,url:u})};
 addEventListener('resize',size);size();
 window.__game={turn:turn,state:function(){return{alive:alive,score:score,len:body&&body.length,head:body&&body[0],food:food}}};
+})();
 </script>
 </body>
 </html>

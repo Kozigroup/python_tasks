@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Мои деньги</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root {
     --bg: #ffffff; --card: #f2f3f5; --text: #111418; --hint: #7a828c;
@@ -80,6 +79,24 @@
 <div class="made" id="made"></div>
 
 <script>
+// Telegram SDK грузим без блокировки: если telegram.org не отвечает, приложение всё равно откроется.
+function tgRawReady() {
+  try { window.parent.postMessage(JSON.stringify({ eventType: 'web_app_ready', eventData: {} }), '*'); } catch (e) {}
+  try { if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent('web_app_ready', '{}'); } catch (e) {}
+  try { if (window.external && window.external.notify) window.external.notify(JSON.stringify({ eventType: 'web_app_ready', eventData: {} })); } catch (e) {}
+}
+tgRawReady();
+function loadTelegramSDK() {
+  return new Promise((res) => {
+    const s = document.createElement('script');
+    s.src = 'https://telegram.org/js/telegram-web-app.js';
+    s.onload = () => res(true); s.onerror = () => res(false);
+    document.head.appendChild(s);
+    setTimeout(() => res(false), 4000);
+  });
+}
+(async () => {
+await loadTelegramSDK();
 /* ---------- НАСТРОЙКИ: их можно менять через ссылку или прямо здесь ---------- */
 const params = new URLSearchParams(location.search);
 const CONFIG = {
@@ -111,25 +128,30 @@ if (tg && tg.onEvent) tg.onEvent('themeChanged', applyTheme);
 
 // Данные лежат в облаке Telegram (CloudStorage): у каждого человека свои.
 // Один ключ = один день (d_ГГГГММДД), внутри список записей. Вне Telegram — в браузере.
-const cloudOK = inTelegram && tg.CloudStorage && tg.isVersionAtLeast && tg.isVersionAtLeast('6.9');
+let cloudOK = inTelegram && tg.CloudStorage && tg.isVersionAtLeast && tg.isVersionAtLeast('6.9');
+// Если облако Telegram не ответило за 3 секунды, дальше работаем с памятью телефона.
+function cloud(method, args, fallback) {
+  return new Promise((res) => {
+    if (!cloudOK) return res(fallback());
+    let done = false;
+    const t = setTimeout(() => { if (!done) { done = true; cloudOK = false; res(fallback()); } }, 3000);
+    tg.CloudStorage[method](...args, (e, v) => {
+      if (done) return; done = true; clearTimeout(t);
+      res(e ? fallback() : (v === undefined ? true : v));
+    });
+  });
+}
+const local = {
+  keys: () => Object.keys(localStorage),
+  getMany: (keys) => Object.fromEntries(keys.map((k) => [k, localStorage.getItem(k)])),
+  set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } },
+  remove: (k) => { localStorage.removeItem(k); return true; },
+};
 const store = {
-  keys: () => new Promise((res) => {
-    if (cloudOK) tg.CloudStorage.getKeys((e, k) => res(e ? [] : k));
-    else res(Object.keys(localStorage));
-  }),
-  getMany: (keys) => new Promise((res) => {
-    if (!keys.length) return res({});
-    if (cloudOK) tg.CloudStorage.getItems(keys, (e, v) => res(e ? {} : v));
-    else res(Object.fromEntries(keys.map((k) => [k, localStorage.getItem(k)])));
-  }),
-  set: (key, value) => new Promise((res) => {
-    if (cloudOK) tg.CloudStorage.setItem(key, value, (e) => res(!e));
-    else { try { localStorage.setItem(key, value); res(true); } catch (e) { res(false); } }
-  }),
-  remove: (key) => new Promise((res) => {
-    if (cloudOK) tg.CloudStorage.removeItem(key, (e) => res(!e));
-    else { localStorage.removeItem(key); res(true); }
-  }),
+  keys: () => cloud('getKeys', [], local.keys),
+  getMany: (keys) => keys.length ? cloud('getItems', [keys], () => local.getMany(keys)) : Promise.resolve({}),
+  set: (key, value) => { local.set(key, value); return cloud('setItem', [key, value], () => true); },
+  remove: (key) => { local.remove(key); return cloud('removeItem', [key], () => true); },
 };
 
 /* ---------- ЛОГИКА ПРИЛОЖЕНИЯ ---------- */
@@ -248,6 +270,7 @@ if (/^https:\/\/t\.me\/[A-Za-z0-9_?=\/-]+$/.test(CONFIG.ref)) {
 }
 setType('exp');
 load();
+})();
 </script>
 </body>
 </html>
