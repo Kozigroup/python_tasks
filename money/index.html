@@ -47,7 +47,7 @@
 </head>
 <body>
 <h1 id="title">Мои деньги</h1>
-<div class="hint" id="month"></div>
+<div class="hint" id="month" style="display:flex;justify-content:space-between;align-items:center"><span id="monthText"></span><select id="curSel" aria-label="Валюта" style="width:auto;padding:4px 8px;margin:0;font-size:13px;border-radius:8px"></select></div>
 
 <div class="total">
   <span class="hint" style="color:inherit;opacity:.85">Остаток за месяц</span>
@@ -264,10 +264,22 @@ $('list').onclick = async (e) => {
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
 document.title = CONFIG.name;
 $('title').textContent = CONFIG.name;
-$('month').textContent = MONTHS[now.getMonth()] + ' ' + now.getFullYear();
+$('monthText').textContent = MONTHS[now.getMonth()] + ' ' + now.getFullYear();
 if (/^https:\/\/t\.me\/[A-Za-z0-9_?=\/-]+$/.test(CONFIG.ref)) {
   $('made').innerHTML = 'Сделано за 10 минут · <a href="' + CONFIG.ref + '">Сделай своё</a>';
 }
+// Валюта: по умолчанию из ссылки (cur=), человек может сменить её в приложении.
+const CURS = ['$', '€', '₴', '₫', '₸', 'zł', '£', '₽'];
+const curSel = document.getElementById('curSel');
+function fillCur() {
+  const list = CURS.includes(CONFIG.currency) ? CURS : [CONFIG.currency].concat(CURS);
+  curSel.innerHTML = list.map((c) => '<option>' + esc(c) + '</option>').join('');
+  curSel.value = CONFIG.currency;
+}
+curSel.addEventListener('change', () => { CONFIG.currency = curSel.value; store.set('cur', curSel.value); render(); });
+fillCur();
+store.getMany(['cur']).then((v) => { if (v && v.cur) { CONFIG.currency = v.cur; fillCur(); render(); } });
+
 setType('exp');
 load();
 })();
