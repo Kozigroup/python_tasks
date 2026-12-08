@@ -102,7 +102,7 @@ const params = new URLSearchParams(location.search);
 const CONFIG = {
   name: params.get('name') || 'Мои деньги',          // название приложения
   color: params.get('color') || '',                  // основной цвет, например 2f80ed (без #)
-  currency: params.get('cur') || '₽',                // знак валюты
+  currency: params.get('cur') || '$',                 // знак валюты: $, €, ₴, ₫ и т.д.
   ref: params.get('ref') || '',                      // ссылка «Сделай своё» (пусто = не показывать)
   expenseCats: ['Еда', 'Транспорт', 'Жильё', 'Развлечения', 'Здоровье', 'Другое'],
   incomeCats: ['Зарплата', 'Подработка', 'Подарок', 'Другое'],
