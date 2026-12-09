@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Прайс и заявка</title>
+<style>
+  :root { --bg:#ffffff; --card:#f2f3f5; --text:#111418; --hint:#7a828c; --accent:#12a37f; --accent-text:#ffffff; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    padding:16px 16px calc(110px + env(safe-area-inset-bottom)); }
+  h1 { font-size:24px; margin:0 0 4px; }
+  .hint { color:var(--hint); font-size:14px; }
+  .card { background:var(--card); border-radius:16px; padding:14px; margin:12px 0; }
+  .item { display:flex; align-items:center; gap:12px; padding:12px 0; border-bottom:1px solid rgba(128,128,128,.18); }
+  .item:last-child { border-bottom:0; }
+  .item .t { flex:1; font-weight:600; } .item .p { font-weight:700; white-space:nowrap; }
+  .chk { width:26px; height:26px; border-radius:8px; border:2px solid var(--hint); flex:none; display:grid; place-items:center; color:transparent; font-weight:800; }
+  .item.on .chk { background:var(--accent); border-color:var(--accent); color:var(--accent-text); }
+  .bar { position:fixed; left:0; right:0; bottom:0; background:var(--bg); padding:12px 16px calc(12px + env(safe-area-inset-bottom)); box-shadow:0 -6px 20px rgba(0,0,0,.08); }
+  .btn { width:100%; border:0; border-radius:14px; padding:15px; font:inherit; font-weight:700; background:var(--accent); color:var(--accent-text); }
+  .btn:disabled { opacity:.45; } .btn.ghost { background:var(--card); color:var(--text); margin-top:8px; }
+  input, textarea { width:100%; border:0; border-radius:10px; padding:11px; font:inherit; background:var(--bg); color:var(--text); margin-bottom:8px; outline:none; }
+  .row { display:flex; gap:8px; } .row input:last-child { max-width:110px; }
+  .made { text-align:center; margin-top:18px; font-size:12px; color:var(--hint); } .made a { color:var(--accent); text-decoration:none; }
+  .out { word-break:break-all; font-size:13px; background:var(--bg); border-radius:10px; padding:10px; margin:8px 0; }
+</style>
+</head>
+<body>
+<h1 id="title">Прайс и заявка</h1>
+<div class="hint" id="sub"></div>
+<div id="app"></div>
+<div class="made" id="made"></div>
+<div class="bar" id="bar" hidden><button class="btn" id="send" disabled>Выберите услугу</button></div>
+<script>
+// Telegram SDK грузим без блокировки: если telegram.org не отвечает, приложение всё равно откроется.
+function tgRawReady() {
+  try { window.parent.postMessage(JSON.stringify({ eventType:'web_app_ready', eventData:{} }), '*'); } catch (e) {}
+  try { if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent('web_app_ready', '{}'); } catch (e) {}
+}
+tgRawReady();
+function loadTelegramSDK() {
+  return new Promise((res) => {
+    const s = document.createElement('script');
+    s.src = 'https://telegram.org/js/telegram-web-app.js';
+    s.onload = () => res(true); s.onerror = () => res(false);
+    document.head.appendChild(s); setTimeout(() => res(false), 4000);
+  });
+}
+// Прайс хранится прямо в ссылке (параметр items), сервер не нужен.
+function enc(obj) { return btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
+function dec(s) { try { return JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g,'+').replace(/_/g,'/'))))); } catch (e) { return null; } }
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+(async () => {
+await loadTelegramSDK();
+/* ---------- НАСТРОЙКИ: их можно менять через ссылку или прямо здесь ---------- */
+const params = new URLSearchParams(location.search);
+const DEMO = [['Консультация, 30 минут', 20], ['Маникюр', 25], ['Стрижка', 30], ['Урок английского', 15]];
+function clean(list) {            // проверяем прайс из ссылки: только текст и числа, не больше 20 строк
+  if (!Array.isArray(list)) return null;
+  const out = [];
+  for (const it of list.slice(0, 20)) {
+    if (!Array.isArray(it) || typeof it[0] !== 'string' || !it[0].trim()) continue;
+    const price = Number(it[1]);
+    out.push([it[0].slice(0, 60), isFinite(price) && price >= 0 ? price : 0]);
+  }
+  return out.length ? out : null;
+}
+const CONFIG = {
+  name: (params.get('name') || 'Прайс и заявка').slice(0, 40),  // название
+  about: (params.get('about') || 'Выберите услуги и отправьте заявку. Отвечу в Telegram.').slice(0, 140),
+  color: params.get('color') || '',                               // основной цвет, например 12a37f (без #)
+  currency: (params.get('cur') || '$').slice(0, 3),               // знак валюты: $, €, ₴, ₫ и т.д.
+  to: (params.get('to') || '').replace(/^@/, ''),                 // ваш ник в Telegram, куда придёт заявка
+  ref: params.get('ref') || '',
+  items: clean(dec(params.get('items') || '')) || DEMO,
+  make: params.get('make') === '1',                               // режим «собрать свой прайс»
+};
+const toOK = /^[A-Za-z][A-Za-z0-9_]{3,31}$/.test(CONFIG.to);
+
+/* ---------- TELEGRAM: тема. Этот блок не трогать ---------- */
+const tg = window.Telegram && window.Telegram.WebApp;
+const inTelegram = !!(tg && tg.initData);
+if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
+function applyTheme() {
+  const t = (tg && tg.themeParams) || {};
+  const set = (k, v) => v && document.documentElement.style.setProperty(k, v);
+  set('--bg', t.bg_color); set('--card', t.secondary_bg_color); set('--text', t.text_color); set('--hint', t.hint_color);
+  if (/^[0-9a-fA-F]{6}$/.test(CONFIG.color)) { set('--accent', '#' + CONFIG.color); set('--accent-text', '#ffffff'); }
+}
+applyTheme();
+if (tg && tg.onEvent) tg.onEvent('themeChanged', applyTheme);
+
+/* ---------- ПРАЙС ---------- */
+const $ = (id) => document.getElementById(id);
+const app = $('app');
+const money = (n) => CONFIG.currency + String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+document.title = CONFIG.name; $('title').textContent = CONFIG.name;
+if (/^https:\/\/t\.me\/[A-Za-z0-9_?=\/-]+$/.test(CONFIG.ref)) {
+  $('made').innerHTML = 'Сделано в Genora · <a href="' + CONFIG.ref + '">Сделай своё</a>';
+}
+const picked = new Set();
+function show() {
+  $('sub').textContent = CONFIG.about; $('bar').hidden = false;
+  app.innerHTML = '<div class="card">' + CONFIG.items.map((it, k) =>
+    '<div class="item" data-k="' + k + '"><div class="chk">✓</div><div class="t">' + esc(it[0]) + '</div><div class="p">' + (it[1] ? money(it[1]) : '') + '</div></div>').join('') + '</div>' +
+    (toOK ? '' : '<div class="hint">Это пример. Чтобы заявки приходили вам, соберите свой прайс.</div>');
+  app.querySelectorAll('.item').forEach((el) => el.onclick = () => {
+    const k = Number(el.dataset.k);
+    picked.has(k) ? picked.delete(k) : picked.add(k);
+    el.classList.toggle('on', picked.has(k)); bar();
+    try { tg && tg.HapticFeedback && tg.HapticFeedback.selectionChanged(); } catch (e) {}
+  });
+  bar();
+}
+function bar() {
+  const sum = [...picked].reduce((s, k) => s + CONFIG.items[k][1], 0);
+  $('send').disabled = !picked.size;
+  $('send').textContent = picked.size ? 'Отправить заявку' + (sum ? ' · ' + money(sum) : '') : 'Выберите услугу';
+}
+$('send').onclick = () => {
+  const list = [...picked].sort((a, b) => a - b).map((k) => '• ' + CONFIG.items[k][0] + (CONFIG.items[k][1] ? ' — ' + money(CONFIG.items[k][1]) : ''));
+  const sum = [...picked].reduce((s, k) => s + CONFIG.items[k][1], 0);
+  const text = 'Здравствуйте! Хочу записаться:\n' + list.join('\n') + (sum ? '\nИтого: ' + money(sum) : '');
+  if (!toOK) { app.insertAdjacentHTML('beforeend', '<div class="card"><b>Так будет выглядеть заявка</b><div class="out">' + esc(text).replace(/\n/g, '<br>') + '</div></div>'); window.scrollTo(0, document.body.scrollHeight); return; }
+  // Открываем чат с владельцем, текст заявки уже вписан. Человеку остаётся нажать «Отправить».
+  const link = 'https://t.me/' + CONFIG.to + '?text=' + encodeURIComponent(text);
+  if (tg && tg.openTelegramLink && inTelegram) tg.openTelegramLink(link); else window.open(link, '_blank');
+};
+
+/* ---------- СОБРАТЬ СВОЙ ПРАЙС: форма, которая делает готовую ссылку ---------- */
+function maker() {
+  $('title').textContent = 'Соберите свой прайс'; $('sub').textContent = 'Заполните поля и нажмите «Готово».';
+  let html = '<div class="card"><input id="mName" maxlength="40" placeholder="Название, например: Маникюр у Анны">' +
+    '<input id="mTo" maxlength="33" placeholder="Ваш ник в Telegram, например @anna_nails">' +
+    '<input id="mAbout" maxlength="140" placeholder="Пара слов о вас (не обязательно)">' +
+    '<div class="row"><input id="mColor" maxlength="6" placeholder="Цвет, например 12a37f"><input id="mCur" maxlength="3" placeholder="$" value="$"></div></div>' +
+    '<div class="card"><div class="hint">Услуги и цены (от 1 до 8)</div>';
+  for (let n = 0; n < 8; n++) html += '<div class="row"><input class="mt" maxlength="60" placeholder="Услуга ' + (n + 1) + '"><input class="mp" inputmode="decimal" placeholder="Цена"></div>';
+  html += '</div><button class="btn" id="mGo">Готово</button><div id="mOut"></div>';
+  app.innerHTML = html;
+  $('mGo').onclick = () => {
+    const to = $('mTo').value.trim().replace(/^@/, '');
+    const items = [...app.querySelectorAll('.mt')].map((t, n) => [t.value.trim(), Number(app.querySelectorAll('.mp')[n].value.replace(',', '.')) || 0]).filter((x) => x[0]);
+    if (!/^[A-Za-z][A-Za-z0-9_]{3,31}$/.test(to)) { $('mOut').innerHTML = '<div class="card">Проверьте ник в Telegram: латинские буквы, цифры и _, от 4 знаков.</div>'; return; }
+    if (!items.length) { $('mOut').innerHTML = '<div class="card">Добавьте хотя бы одну услугу.</div>'; return; }
+    const p = new URLSearchParams();
+    p.set('name', $('mName').value.trim() || 'Мой прайс'); p.set('to', to);
+    if ($('mAbout').value.trim()) p.set('about', $('mAbout').value.trim());
+    if (/^[0-9a-fA-F]{6}$/.test($('mColor').value.trim())) p.set('color', $('mColor').value.trim());
+    if ($('mCur').value.trim() && $('mCur').value.trim() !== '$') p.set('cur', $('mCur').value.trim());
+    p.set('items', enc(items));
+    const url = location.origin + location.pathname + '?' + p.toString();
+    $('mOut').innerHTML = '<div class="card"><b>Ваша ссылка готова</b><div class="hint">Скопируйте её и вставьте в BotFather, как в уроке.</div>' +
+      '<div class="out" id="mUrl"></div><button class="btn" id="mCopy">Скопировать</button><button class="btn ghost" id="mTry">Посмотреть</button></div>';
+    $('mUrl').textContent = url;
+    $('mCopy').onclick = async () => { try { await navigator.clipboard.writeText(url); $('mCopy').textContent = 'Скопировано'; } catch (e) { $('mCopy').textContent = 'Выделите ссылку и скопируйте'; } };
+    $('mTry').onclick = () => { location.href = url; };
+    $('mOut').scrollIntoView({ behavior: 'smooth' });
+  };
+}
+CONFIG.make ? maker() : show();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Викторина</title>
+<style>
+  :root { --bg:#ffffff; --card:#f2f3f5; --text:#111418; --hint:#7a828c; --accent:#7c5cff; --accent-text:#ffffff; --ok:#1e9e5a; --bad:#d64545; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--text); font:17px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    padding:16px 16px calc(24px + env(safe-area-inset-bottom)); }
+  h1 { font-size:24px; margin:0 0 4px; }
+  .hint { color:var(--hint); font-size:14px; }
+  .card { background:var(--card); border-radius:18px; padding:16px; margin:14px 0; }
+  .q { font-size:20px; font-weight:700; margin:6px 0 14px; }
+  .ans { display:block; width:100%; text-align:left; border:2px solid transparent; border-radius:14px; padding:14px; margin-bottom:10px;
+    background:var(--bg); color:var(--text); font:inherit; font-weight:600; }
+  .ans.ok { border-color:var(--ok); } .ans.bad { border-color:var(--bad); }
+  .btn { width:100%; border:0; border-radius:14px; padding:15px; font:inherit; font-weight:700; background:var(--accent); color:var(--accent-text); margin-top:6px; }
+  .btn.ghost { background:var(--card); color:var(--text); }
+  .dots { display:flex; gap:6px; margin:10px 0 0; } .dots i { flex:1; height:6px; border-radius:3px; background:var(--card); }
+  .dots i.on { background:var(--accent); }
+  .big { font-size:54px; font-weight:800; text-align:center; margin:8px 0 0; }
+  .center { text-align:center; }
+  input, textarea { width:100%; border:0; border-radius:10px; padding:11px; font:inherit; background:var(--bg); color:var(--text); margin-bottom:8px; outline:none; }
+  label.r { display:flex; align-items:center; gap:8px; } label.r input[type=radio] { width:auto; margin:0 0 8px; } label.r input[type=text] { flex:1; }
+  .made { text-align:center; margin-top:18px; font-size:12px; color:var(--hint); } .made a { color:var(--accent); text-decoration:none; }
+  .out { word-break:break-all; font-size:13px; background:var(--bg); border-radius:10px; padding:10px; }
+</style>
+</head>
+<body>
+<h1 id="title">Викторина</h1>
+<div class="hint" id="sub"></div>
+<div id="app"></div>
+<div class="made" id="made"></div>
+<script>
+// Telegram SDK грузим без блокировки: если telegram.org не отвечает, приложение всё равно откроется.
+function tgRawReady() {
+  try { window.parent.postMessage(JSON.stringify({ eventType:'web_app_ready', eventData:{} }), '*'); } catch (e) {}
+  try { if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent('web_app_ready', '{}'); } catch (e) {}
+}
+tgRawReady();
+function loadTelegramSDK() {
+  return new Promise((res) => {
+    const s = document.createElement('script');
+    s.src = 'https://telegram.org/js/telegram-web-app.js';
+    s.onload = () => res(true); s.onerror = () => res(false);
+    document.head.appendChild(s); setTimeout(() => res(false), 4000);
+  });
+}
+// Вопросы хранятся прямо в ссылке (параметр q), сервер не нужен.
+function enc(obj) { return btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
+function dec(s) { try { return JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g,'+').replace(/_/g,'/'))))); } catch (e) { return null; } }
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+(async () => {
+await loadTelegramSDK();
+/* ---------- НАСТРОЙКИ: их можно менять через ссылку или прямо здесь ---------- */
+const params = new URLSearchParams(location.search);
+const DEMO = [
+  ['Какая планета самая большая?', ['Земля', 'Юпитер', 'Марс'], 1],
+  ['Сколько ног у паука?', ['Шесть', 'Восемь', 'Десять'], 1],
+  ['Какое животное самое быстрое на суше?', ['Гепард', 'Лошадь', 'Заяц'], 0],
+  ['Что тает быстрее на солнце?', ['Камень', 'Лёд', 'Песок'], 1],
+  ['Сколько цветов у радуги?', ['Пять', 'Семь', 'Девять'], 1],
+];
+function clean(list) {            // проверяем вопросы из ссылки: только текст, не больше 10 штук
+  if (!Array.isArray(list)) return null;
+  const out = [];
+  for (const it of list.slice(0, 10)) {
+    if (!Array.isArray(it) || typeof it[0] !== 'string' || !Array.isArray(it[1])) continue;
+    const a = it[1].filter((x) => typeof x === 'string' && x.trim()).slice(0, 4).map((x) => x.slice(0, 60));
+    const right = Number.isInteger(it[2]) && it[2] >= 0 && it[2] < a.length ? it[2] : 0;
+    if (it[0].trim() && a.length >= 2) out.push([it[0].slice(0, 120), a, right]);
+  }
+  return out.length ? out : null;
+}
+const CONFIG = {
+  name: (params.get('name') || 'Викторина').slice(0, 40),   // название
+  color: params.get('color') || '',                          // основной цвет, например 7c5cff (без #)
+  ref: params.get('ref') || '',                              // ссылка «Сделай свою»
+  questions: clean(dec(params.get('q') || '')) || DEMO,      // вопросы
+  make: params.get('make') === '1',                          // режим «собрать свою викторину»
+};
+
+/* ---------- TELEGRAM: тема и хранилище. Этот блок не трогать ---------- */
+const tg = window.Telegram && window.Telegram.WebApp;
+const inTelegram = !!(tg && tg.initData);
+if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
+function applyTheme() {
+  const t = (tg && tg.themeParams) || {};
+  const set = (k, v) => v && document.documentElement.style.setProperty(k, v);
+  set('--bg', t.bg_color); set('--card', t.secondary_bg_color); set('--text', t.text_color); set('--hint', t.hint_color);
+  if (/^[0-9a-fA-F]{6}$/.test(CONFIG.color)) { set('--accent', '#' + CONFIG.color); set('--accent-text', '#ffffff'); }
+}
+applyTheme();
+if (tg && tg.onEvent) tg.onEvent('themeChanged', applyTheme);
+let cloudOK = inTelegram && tg.CloudStorage && tg.isVersionAtLeast && tg.isVersionAtLeast('6.9');
+const KEY = 'quiz_best_' + enc(CONFIG.name).slice(0, 20);
+function getBest() {
+  return new Promise((res) => {
+    const local = () => Number(localStorage.getItem(KEY) || 0);
+    if (!cloudOK) return res(local());
+    let done = false; const t = setTimeout(() => { if (!done) { done = true; cloudOK = false; res(local()); } }, 3000);
+    tg.CloudStorage.getItem(KEY, (e, v) => { if (done) return; done = true; clearTimeout(t); res(e ? local() : Number(v || 0)); });
+  });
+}
+function setBest(n) {
+  try { localStorage.setItem(KEY, String(n)); } catch (e) {}
+  if (cloudOK) { try { tg.CloudStorage.setItem(KEY, String(n), () => {}); } catch (e) {} }
+}
+const buzz = (type) => { try { tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred(type); } catch (e) {} };
+
+/* ---------- ИГРА ---------- */
+const $ = (id) => document.getElementById(id);
+const app = $('app');
+document.title = CONFIG.name; $('title').textContent = CONFIG.name;
+if (/^https:\/\/t\.me\/[A-Za-z0-9_?=\/-]+$/.test(CONFIG.ref)) {
+  $('made').innerHTML = 'Сделано в Genora · <a href="' + CONFIG.ref + '">Сделай свою</a>';
+}
+let best = await getBest();
+let i = 0, score = 0;
+
+function start() {
+  i = 0; score = 0;
+  $('sub').textContent = 'Вопросов: ' + CONFIG.questions.length + (best ? ' · Рекорд: ' + best : '');
+  app.innerHTML = '<div class="card center"><div class="q">Проверь себя!</div><button class="btn" id="go">Начать</button></div>';
+  $('go').onclick = ask;
+}
+function ask() {
+  const [text, answers, right] = CONFIG.questions[i];
+  $('sub').textContent = 'Вопрос ' + (i + 1) + ' из ' + CONFIG.questions.length;
+  app.innerHTML = '<div class="dots">' + CONFIG.questions.map((_, k) => '<i class="' + (k <= i ? 'on' : '') + '"></i>').join('') + '</div>' +
+    '<div class="card"><div class="q">' + esc(text) + '</div>' +
+    answers.map((a, k) => '<button class="ans" data-k="' + k + '">' + esc(a) + '</button>').join('') + '</div>';
+  app.querySelectorAll('.ans').forEach((b) => b.onclick = () => {
+    const k = Number(b.dataset.k);
+    app.querySelectorAll('.ans').forEach((x) => { x.disabled = true; if (Number(x.dataset.k) === right) x.classList.add('ok'); });
+    if (k === right) { score++; buzz('success'); } else { b.classList.add('bad'); buzz('error'); }
+    setTimeout(() => { i++; i < CONFIG.questions.length ? ask() : finish(); }, 900);
+  });
+}
+function finish() {
+  const total = CONFIG.questions.length;
+  if (score > best) { best = score; setBest(best); }
+  const word = score === total ? 'Все ответы верные!' : score >= total / 2 ? 'Хороший результат!' : 'Попробуй ещё раз!';
+  $('sub').textContent = 'Рекорд: ' + best + ' из ' + total;
+  app.innerHTML = '<div class="card center"><div class="hint">Твой результат</div><div class="big">' + score + ' / ' + total + '</div>' +
+    '<div class="q">' + word + '</div><button class="btn" id="again">Ещё раз</button>' +
+    '<button class="btn ghost" id="share">Позвать друга</button></div>';
+  $('again').onclick = start;
+  $('share').onclick = () => {
+    const text = 'Я набрал ' + score + ' из ' + total + ' в викторине «' + CONFIG.name + '». Сможешь лучше?';
+    const link = 'https://t.me/share/url?url=' + encodeURIComponent(CONFIG.ref || location.href) + '&text=' + encodeURIComponent(text);
+    if (tg && tg.openTelegramLink && inTelegram) tg.openTelegramLink(link); else window.open(link, '_blank');
+  };
+}
+
+/* ---------- СОБРАТЬ СВОЮ: форма, которая делает готовую ссылку ---------- */
+function maker() {
+  $('title').textContent = 'Собери свою викторину'; $('sub').textContent = 'Заполни поля и нажми «Готово». Отметь кружком верный ответ.';
+  let html = '<div class="card"><input id="mName" maxlength="40" placeholder="Название, например: Угадай животное">' +
+    '<input id="mColor" maxlength="6" placeholder="Цвет (не обязательно), например ff7a00"></div>';
+  for (let n = 0; n < 5; n++) {
+    html += '<div class="card"><div class="hint">Вопрос ' + (n + 1) + (n > 1 ? ' (можно пропустить)' : '') + '</div>' +
+      '<input class="mq" maxlength="120" placeholder="Текст вопроса">' +
+      [0, 1, 2].map((k) => '<label class="r"><input type="radio" name="r' + n + '" value="' + k + '"' + (k === 0 ? ' checked' : '') + '>' +
+        '<input type="text" class="ma" maxlength="60" placeholder="Ответ ' + (k + 1) + '"></label>').join('') + '</div>';
+  }
+  html += '<button class="btn" id="mGo">Готово</button><div id="mOut"></div>';
+  app.innerHTML = html;
+  $('mGo').onclick = () => {
+    const cards = [...app.querySelectorAll('.card')].slice(1);
+    const qs = [];
+    cards.forEach((c, n) => {
+      const text = c.querySelector('.mq').value.trim();
+      const answers = [...c.querySelectorAll('.ma')].map((x) => x.value.trim());
+      const right = Number((c.querySelector('input[type=radio]:checked') || {}).value || 0);
+      if (text && answers.filter(Boolean).length === 3) qs.push([text, answers, right]);
+    });
+    if (qs.length < 2) { $('mOut').innerHTML = '<div class="card">Нужно хотя бы 2 вопроса, у каждого 3 ответа.</div>'; return; }
+    const p = new URLSearchParams();
+    p.set('name', $('mName').value.trim() || 'Моя викторина');
+    if (/^[0-9a-fA-F]{6}$/.test($('mColor').value.trim())) p.set('color', $('mColor').value.trim());
+    p.set('q', enc(qs));
+    const url = location.origin + location.pathname + '?' + p.toString();
+    $('mOut').innerHTML = '<div class="card"><b>Твоя ссылка готова</b><div class="hint">Скопируй её и вставь в BotFather, как в уроке.</div>' +
+      '<div class="out" id="mUrl"></div><button class="btn" id="mCopy">Скопировать</button>' +
+      '<button class="btn ghost" id="mTry">Посмотреть</button></div>';
+    $('mUrl').textContent = url;
+    $('mCopy').onclick = async () => { try { await navigator.clipboard.writeText(url); $('mCopy').textContent = 'Скопировано'; } catch (e) { $('mCopy').textContent = 'Выдели ссылку и скопируй'; } };
+    $('mTry').onclick = () => { location.href = url; };
+    $('mOut').scrollIntoView({ behavior: 'smooth' });
+  };
+}
+CONFIG.make ? maker() : start();
+})();
+</script>
+</body>
+</html>
